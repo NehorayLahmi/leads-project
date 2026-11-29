@@ -7,6 +7,7 @@ import {
   answerCallbackQuery,
   editMessageReplyMarkup,
   isAdminChat,
+  escapeHtml,
 } from "../services/telegramService";
 import { getJobOwner, setJobStatus } from "../services/jobStatusService";
 
@@ -39,7 +40,7 @@ export const logCallClick = async (req: Request, res: Response): Promise<void> =
 
     await notifyProAndMaybeAdmin(
       pro?.telegramChatId,
-      `📞 <b>שיחה נכנסת!</b>\n📱 מתקשר: ${callerPhone || "לא ידוע"}\n☎️ יעד: ${destinationPhone}`,
+      `📞 <b>שיחה נכנסת!</b>\n📱 מתקשר: ${escapeHtml(callerPhone || "לא ידוע")}\n☎️ יעד: ${escapeHtml(destinationPhone)}`,
       jobKeyboard("call", call.id, null)
     );
 
@@ -65,7 +66,7 @@ export const logWhatsAppClick = async (req: Request, res: Response): Promise<voi
 
     await notifyProAndMaybeAdmin(
       pro?.telegramChatId,
-      `💬 <b>קליק WhatsApp!</b>\n📱 מספר יעד: ${destinationPhone}`,
+      `💬 <b>קליק WhatsApp!</b>\n📱 מספר יעד: ${escapeHtml(destinationPhone)}`,
       jobKeyboard("call", call.id, null)
     );
 

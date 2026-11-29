@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import bcrypt from "bcrypt";
 import { Prisma } from "@prisma/client";
 import prisma from "../config/database";
-import { sendTelegram, unlinkProTelegram } from "../services/telegramService";
+import { sendTelegram, unlinkProTelegram, escapeHtml } from "../services/telegramService";
 
 function parsePagination(query: Request["query"]) {
   const page = Math.max(1, parseInt(String(query.page ?? "1"), 10) || 1);
@@ -506,7 +506,7 @@ export const telegramBroadcast = async (req: Request, res: Response): Promise<vo
       where: { telegramChatId: { not: null }, isActive: true },
       select: { telegramChatId: true },
     });
-    await Promise.all(pros.map(p => sendTelegram(p.telegramChatId, message.trim())));
+    await Promise.all(pros.map(p => sendTelegram(p.telegramChatId, escapeHtml(message.trim()))));
     res.json({ sent: pros.length });
   } catch (error) {
     console.error("[telegram/broadcast]", error);
@@ -529,7 +529,7 @@ export const telegramSendToPro = async (req: Request, res: Response): Promise<vo
     });
     if (!pro) { res.status(404).json({ message: "נציג לא נמצא" }); return; }
     if (!pro.telegramChatId) { res.status(400).json({ message: "לנציג אין טלגרם מחובר" }); return; }
-    await sendTelegram(pro.telegramChatId, message.trim());
+    await sendTelegram(pro.telegramChatId, escapeHtml(message.trim()));
     res.json({ ok: true });
   } catch (error) {
     console.error("[telegram/send]", error);

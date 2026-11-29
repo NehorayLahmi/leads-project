@@ -6,6 +6,18 @@ const ADMIN_CHAT_ID   = process.env.TELEGRAM_CHAT_ID   ?? "";
 
 type InlineKeyboard = { inline_keyboard: { text: string; callback_data: string }[][] };
 
+/**
+ * Escaping לערך דינמי שמשולב בהודעת טלגרם עם parse_mode: "HTML".
+ * יש להפעיל פעם אחת בלבד, על הערך הגולמי, בנקודת השילוב בהודעה.
+ */
+export function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 async function callTelegram(method: string, payload: Record<string, unknown>): Promise<void> {
   if (!BOT_TOKEN) return;
   await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
