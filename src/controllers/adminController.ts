@@ -3,6 +3,46 @@ import bcrypt from "bcrypt";
 import { Prisma } from "@prisma/client";
 import prisma from "../config/database";
 import { sendTelegram, unlinkProTelegram, escapeHtml } from "../services/telegramService";
+import {
+  asTrimmedString, isValidEmail, isValidName, normalizeIsraeliPhone, PHONE_ERROR, isValidPassword,
+  isValidSlug, isValidPrice, isValidLoosePhone, validateLandingContent,
+} from "../utils/validate";
+
+type ProFields = {
+  firstName?: string; lastName?: string; phone?: string;
+  city?: string; profession?: string; pricePerLead?: number;
+};
+
+/**
+ * בדיקת שדות פרופיל נציג (אותם כללים כמו בהרשמה). שדה שלא נשלח לא נבדק —
+ * כך הפונקציה משמשת גם ליצירה (אחרי בדיקת שדות חובה) וגם לעדכון חלקי.
+ */
+function validateProFields(body: Record<string, unknown>): { error: string } | { data: ProFields } {
+  const data: ProFields = {};
+  for (const key of ["firstName", "lastName"] as const) {
+    if (body[key] === undefined) continue;
+    const v = asTrimmedString(body[key]);
+    if (v === null || !isValidName(v)) return { error: "שם לא תקין — יש להזין שם בעברית או באנגלית בלבד (2–50 תווים)" };
+    data[key] = v;
+  }
+  if (body.phone !== undefined) {
+    // נשמר בפורמט אחיד שמתחיל ב-0 (מתקבל גם +972 / 972)
+    const v = normalizeIsraeliPhone(body.phone);
+    if (v === null) return { error: PHONE_ERROR };
+    data.phone = v;
+  }
+  for (const key of ["city", "profession"] as const) {
+    if (body[key] === undefined) continue;
+    const v = asTrimmedString(body[key]);
+    if (v === null || !isValidSlug(v)) return { error: "עיר / מקצוע לא תקינים — אותיות באנגלית קטנות, ספרות ומקפים בלבד (2–50 תווים)" };
+    data[key] = v;
+  }
+  if (body.pricePerLead !== undefined) {
+    if (!isValidPrice(body.pricePerLead)) return { error: "מחיר לליד חייב להיות מספר שלם 0 ומעלה" };
+    data.pricePerLead = body.pricePerLead;
+  }
+  return { data };
+}
 
 function parsePagination(query: Request["query"]) {
   const page = Math.max(1, parseInt(String(query.page ?? "1"), 10) || 1);
@@ -90,8 +130,25 @@ export const createPro = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  // אותה נורמליזציה כמו בהרשמה — ההתחברות מחפשת את האימייל באותיות קטנות
+  const emailClean = (asTrimmedString(email) ?? "").toLowerCase();
+  if (!isValidEmail(emailClean)) {
+    res.status(400).json({ message: "כתובת אימייל לא תקינה" });
+    return;
+  }
+  if (!isValidPassword(password)) {
+    res.status(400).json({ message: "הסיסמה חייבת להכיל בין 6 ל-100 תווים" });
+    return;
+  }
+  const checked = validateProFields({ firstName, lastName, phone, city, profession, pricePerLead });
+  if ("error" in checked) {
+    res.status(400).json({ message: checked.error });
+    return;
+  }
+  const fields = checked.data;
+
   try {
-    const exists = await prisma.user.findUnique({ where: { email } });
+    const exists = await prisma.user.findUnique({ where: { email: emailClean } });
     if (exists) {
       res.status(409).json({ message: "כתובת האימייל כבר קיימת" });
       return;
@@ -100,17 +157,17 @@ export const createPro = async (req: Request, res: Response): Promise<void> => {
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: {
-        email,
+        email: emailClean,
         passwordHash,
         role: "PRO",
         proProfile: {
           create: {
-            firstName,
-            lastName,
-            phone,
-            city,
-            profession,
-            pricePerLead: pricePerLead ?? 0,
+            firstName: fields.firstName!,
+            lastName: fields.lastName!,
+            phone: fields.phone!,
+            city: fields.city!,
+            profession: fields.profession!,
+            pricePerLead: fields.pricePerLead ?? 0,
           },
         },
       },
@@ -140,11 +197,23 @@ export const updatePro = async (req: Request, res: Response): Promise<void> => {
     verificationCode?: string | null;
   };
 
+  const checked = validateProFields({ firstName, lastName, phone, city, profession, pricePerLead });
+  if ("error" in checked) {
+    res.status(400).json({ message: checked.error });
+    return;
+  }
+  for (const v of [telegramChatId, verificationCode]) {
+    if (v !== undefined && v !== null && typeof v !== "string") {
+      res.status(400).json({ message: "ערך לא תקין" });
+      return;
+    }
+  }
+
   try {
     const updated = await prisma.proProfile.update({
       where: { id },
       data: {
-        firstName, lastName, phone, city, profession, pricePerLead,
+        ...checked.data,
         ...(telegramChatId   !== undefined && { telegramChatId:   telegramChatId   || null }),
         ...(verificationCode !== undefined && { verificationCode: verificationCode || null }),
       },
@@ -296,23 +365,21 @@ export const updateProLandingPageAdmin = async (req: Request, res: Response): Pr
       return;
     }
 
-    if (galleryImages !== undefined) {
-      try {
-        const arr = JSON.parse(galleryImages);
-        if (!Array.isArray(arr) || arr.length > 10) {
-          res.status(400).json({ message: "גלריה: מקסימום 10 תמונות" });
-          return;
-        }
-      } catch {
-        res.status(400).json({ message: "galleryImages אינו JSON תקני" });
-        return;
-      }
+    const contentError = validateLandingContent(req.body as Record<string, unknown>);
+    if (contentError) {
+      res.status(400).json({ message: contentError });
+      return;
+    }
+    // מחרוזת ריקה = ללא שינוי (התנהגות קיימת); אחרת חייב להיות מספר טלפון תקין
+    if (twilioNumber !== undefined && (typeof twilioNumber !== "string" || (twilioNumber.trim() !== "" && !isValidLoosePhone(twilioNumber.trim())))) {
+      res.status(400).json({ message: "מספר טלפון לא תקין" });
+      return;
     }
 
     const updated = await prisma.landingPage.update({
       where: { id: pageId },
       data: {
-        ...(mainTitle     !== undefined && { mainTitle }),
+        ...(mainTitle     !== undefined && { mainTitle: mainTitle.trim() }),
         ...(subTitle      !== undefined && { subTitle }),
         ...(description   !== undefined && { description }),
         ...(heroImage     !== undefined && { heroImage }),
@@ -344,10 +411,28 @@ export const createLandingPage = async (req: Request, res: Response): Promise<vo
     res.status(400).json({ message: "שדות חובה: mainTitle, twilioNumber, city, profession, proId" });
     return;
   }
+  if (typeof twilioNumber !== "string" || typeof city !== "string" || typeof profession !== "string" || typeof proId !== "string") {
+    res.status(400).json({ message: "ערך לא תקין" });
+    return;
+  }
+  const contentError = validateLandingContent(req.body as Record<string, unknown>);
+  if (contentError) {
+    res.status(400).json({ message: contentError });
+    return;
+  }
+  if (!isValidLoosePhone(twilioNumber.trim())) {
+    res.status(400).json({ message: "מספר טלפון לא תקין" });
+    return;
+  }
 
   const isDraft = Boolean((req.body as { isDraft?: boolean }).isDraft);
   const normalizedCity       = city.trim().toLowerCase().replace(/\s+/g, "-");
   const normalizedProfession = profession.trim().toLowerCase().replace(/\s+/g, "-");
+  // הכתובת של הדף היא /{profession}/{city} — רק אותו פורמט שהממשק מייצר
+  if (!isValidSlug(normalizedCity) || !isValidSlug(normalizedProfession)) {
+    res.status(400).json({ message: "עיר / מקצוע לא תקינים — אותיות באנגלית קטנות, ספרות ומקפים בלבד (2–50 תווים)" });
+    return;
+  }
 
   try {
     const pro = await prisma.proProfile.findUnique({ where: { id: proId } });
@@ -358,10 +443,10 @@ export const createLandingPage = async (req: Request, res: Response): Promise<vo
 
     const page = await prisma.landingPage.create({
       data: {
-        mainTitle,
+        mainTitle: mainTitle.trim(),
         subTitle: subTitle ?? "",
         description: description ?? "",
-        twilioNumber,
+        twilioNumber: twilioNumber.trim(),
         city: normalizedCity,
         profession: normalizedProfession,
         proId,
@@ -374,7 +459,7 @@ export const createLandingPage = async (req: Request, res: Response): Promise<vo
     res.status(201).json(page);
   } catch (error: unknown) {
     if ((error as { code?: string }).code === "P2002") {
-      res.status(409).json({ message: "דף נחיתה עם מספר טויליו זה כבר קיים" });
+      res.status(409).json({ message: "כבר קיים דף נחיתה לעיר ולמקצוע האלה" });
       return;
     }
     console.error("[admin/landing-pages POST]", error);
@@ -402,11 +487,16 @@ export const getAllLandingPages = async (_req: Request, res: Response): Promise<
 export const assignLandingPage = async (req: Request, res: Response): Promise<void> => {
   const id = req.params.id as string;
   const { proId } = req.body as { proId: string };
-  if (!proId) {
+  if (!proId || typeof proId !== "string") {
     res.status(400).json({ message: "שדה חובה: proId" });
     return;
   }
   try {
+    const pro = await prisma.proProfile.findUnique({ where: { id: proId }, select: { id: true } });
+    if (!pro) {
+      res.status(404).json({ message: "נציג לא נמצא" });
+      return;
+    }
     const updated = await prisma.landingPage.update({
       where: { id },
       data: { proId },

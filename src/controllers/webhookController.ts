@@ -25,8 +25,18 @@ async function resolvePro(landingPageId: string, destinationPhone: string) {
   return { pro, proId: pro?.id ?? null };
 }
 
+/** שדות הקליק חייבים להיות מחרוזות קצרות (או חסרים) — אחרת 400 במקום שגיאת DB */
+const CLICK_FIELD_MAX = 64;
+function invalidClickField(...values: unknown[]): boolean {
+  return values.some(v => v !== undefined && v !== null && (typeof v !== "string" || v.length > CLICK_FIELD_MAX));
+}
+
 // POST /api/webhook/call-click
 export const logCallClick = async (req: Request, res: Response): Promise<void> => {
+  if (invalidClickField(req.body?.callerPhone, req.body?.destinationPhone, req.body?.landingPageId)) {
+    res.status(400).json({ message: "נתונים לא תקינים" });
+    return;
+  }
   const callerPhone      = (req.body.callerPhone ?? "") as string;
   const destinationPhone = (req.body.destinationPhone ?? "") as string;
   const landingPageId    = (req.body.landingPageId ?? "") as string;
@@ -54,6 +64,10 @@ export const logCallClick = async (req: Request, res: Response): Promise<void> =
 
 // POST /api/webhook/whatsapp-click
 export const logWhatsAppClick = async (req: Request, res: Response): Promise<void> => {
+  if (invalidClickField(req.body?.destinationPhone, req.body?.landingPageId)) {
+    res.status(400).json({ message: "נתונים לא תקינים" });
+    return;
+  }
   const destinationPhone = (req.body.destinationPhone ?? "") as string;
   const landingPageId    = (req.body.landingPageId ?? "") as string;
 

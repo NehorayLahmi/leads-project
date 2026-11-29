@@ -1,6 +1,7 @@
 import { Response } from "express";
 import prisma from "../config/database";
 import { ProRequest } from "../middleware/isPro";
+import { validateLandingContent } from "../utils/validate";
 
 // GET /api/pros/:proId/landing-pages  — list all landing pages owned by this pro
 export const getLandingPagesForPro = async (
@@ -66,24 +67,17 @@ export const updateProLandingPage = async (
       return;
     }
 
-    // Validate gallery max 10
-    if (galleryImages !== undefined) {
-      try {
-        const arr = JSON.parse(galleryImages);
-        if (!Array.isArray(arr) || arr.length > 10) {
-          res.status(400).json({ message: "גלריה: מקסימום 10 תמונות" });
-          return;
-        }
-      } catch {
-        res.status(400).json({ message: "galleryImages אינו JSON תקני" });
-        return;
-      }
+    // סוגים, אורכים, כותרת לא ריקה וגלריה (עד 10)
+    const contentError = validateLandingContent(req.body as Record<string, unknown>);
+    if (contentError) {
+      res.status(400).json({ message: contentError });
+      return;
     }
 
     const updated = await prisma.landingPage.update({
       where: { id: pageId },
       data: {
-        ...(mainTitle !== undefined && { mainTitle }),
+        ...(mainTitle !== undefined && { mainTitle: mainTitle.trim() }),
         ...(subTitle !== undefined && { subTitle }),
         ...(description !== undefined && { description }),
         ...(heroImage !== undefined && { heroImage }),

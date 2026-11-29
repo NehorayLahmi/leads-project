@@ -69,10 +69,22 @@ export const getAllPros = async (_req: Request, res: Response): Promise<void> =>
 
 // POST /api/pros/link-telegram  (public — called by Telegram webhook)
 export const linkTelegramCode = async (req: Request, res: Response): Promise<void> => {
-  const { code, chatId } = req.body as { code?: string; chatId?: string };
+  const body = req.body as { code?: unknown; chatId?: unknown };
+  // code נוצר ב-generateVerificationCode: 8 תווי hex באותיות גדולות
+  const code   = typeof body.code   === "string" ? body.code.trim().toUpperCase() : "";
+  // chatId הוא message.chat.id של טלגרם (מספר שלם; שלילי בקבוצות)
+  const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
 
   if (!code || !chatId) {
     res.status(400).json({ message: "חסרים code ו-chatId" });
+    return;
+  }
+  if (!/^[0-9A-F]{8}$/.test(code)) {
+    res.status(400).json({ message: "קוד לא תקין" });
+    return;
+  }
+  if (!/^-?\d{1,20}$/.test(chatId)) {
+    res.status(400).json({ message: "chatId לא תקין" });
     return;
   }
 

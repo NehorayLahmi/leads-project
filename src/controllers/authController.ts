@@ -4,7 +4,9 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import prisma from "../config/database";
 import { sendEmail } from "../services/emailService";
-import { sanitize, isValidEmail, isValidPhone, isValidName, isValidPassword } from "../utils/validate";
+import { asTrimmedString, isValidEmail, normalizeIsraeliPhone, isValidName, isValidPassword, isValidSlug, PHONE_ERROR } from "../utils/validate";
+
+const SLUG_ERROR = "עיר / מקצוע לא תקינים — אותיות באנגלית קטנות, ספרות ומקפים בלבד (2–50 תווים)";
 
 const JWT_SECRET = process.env.JWT_SECRET ?? "fallback_dev_secret_change_me";
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "7d";
@@ -23,12 +25,14 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     profession: string;
   };
 
-  const emailClean = sanitize(email ?? "").toLowerCase();
-  const firstClean = sanitize(firstName ?? "");
-  const lastClean = sanitize(lastName ?? "");
-  const phoneClean = sanitize(phone ?? "");
+  const emailClean = (asTrimmedString(email) ?? "").toLowerCase();
+  const firstClean = asTrimmedString(firstName) ?? "";
+  const lastClean = asTrimmedString(lastName) ?? "";
+  const phoneClean = asTrimmedString(phone) ?? "";
+  const cityClean = asTrimmedString(city) ?? "";
+  const professionClean = asTrimmedString(profession) ?? "";
 
-  if (!emailClean || !password || !firstClean || !lastClean || !phoneClean || !city || !profession) {
+  if (!emailClean || !password || !firstClean || !lastClean || !phoneClean || !cityClean || !professionClean) {
     res.status(400).json({ message: "שדות חסרים: email, password, firstName, lastName, phone, city, profession הם שדות חובה" });
     return;
   }
@@ -44,8 +48,14 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     res.status(400).json({ message: "שם לא תקין — יש להזין שם בעברית או באנגלית בלבד (2–50 תווים)" });
     return;
   }
-  if (!isValidPhone(phoneClean)) {
-    res.status(400).json({ message: "מספר טלפון לא תקין — יש להזין מספר ישראלי תקני (לדוגמה: 050-1234567)" });
+  // נשמר בפורמט אחיד שמתחיל ב-0
+  const phoneNormalized = normalizeIsraeliPhone(phoneClean);
+  if (!phoneNormalized) {
+    res.status(400).json({ message: PHONE_ERROR });
+    return;
+  }
+  if (!isValidSlug(cityClean) || !isValidSlug(professionClean)) {
+    res.status(400).json({ message: SLUG_ERROR });
     return;
   }
 
@@ -64,7 +74,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
         passwordHash,
         role: "PRO",
         proProfile: {
-          create: { firstName: firstClean, lastName: lastClean, phone: phoneClean, city, profession },
+          create: { firstName: firstClean, lastName: lastClean, phone: phoneNormalized, city: cityClean, profession: professionClean },
         },
       },
       select: {
@@ -89,9 +99,9 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 export const login = async (req: Request, res: Response): Promise<void> => {
   const { email, password } = req.body as { email: string; password: string };
 
-  const emailClean = sanitize(email ?? "").toLowerCase();
+  const emailClean = (asTrimmedString(email) ?? "").toLowerCase();
 
-  if (!emailClean || !password) {
+  if (!emailClean || typeof password !== "string" || !password) {
     res.status(400).json({ message: "שדות חסרים: email ו-password הם שדות חובה" });
     return;
   }
@@ -148,7 +158,8 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
 // POST /api/auth/forgot-password
 export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
-  const { email } = req.body as { email: string };
+  // אותה נורמליזציה כמו בהרשמה ובהתחברות — האימייל נשמר באותיות קטנות
+  const email = (asTrimmedString((req.body as { email?: unknown }).email) ?? "").toLowerCase();
 
   if (!email) {
     res.status(400).json({ message: "שדה חובה: email" });
@@ -240,12 +251,13 @@ export const getMe = async (req: Request, res: Response): Promise<void> => {
 export const resetPassword = async (req: Request, res: Response): Promise<void> => {
   const { token, password } = req.body as { token: string; password: string };
 
-  if (!token || !password) {
+  if (typeof token !== "string" || !token || !password) {
     res.status(400).json({ message: "שדות חסרים: token ו-password הם שדות חובה" });
     return;
   }
-  if (password.length < 6) {
-    res.status(400).json({ message: "הסיסמה חייבת להכיל לפחות 6 תווים" });
+  // אותו כלל כמו בהרשמה
+  if (!isValidPassword(password)) {
+    res.status(400).json({ message: "הסיסמה חייבת להכיל בין 6 ל-100 תווים" });
     return;
   }
 
