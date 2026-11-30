@@ -1,26 +1,16 @@
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { authenticate } from "./authenticate";
 
-const JWT_SECRET = process.env.JWT_SECRET ?? "fallback_dev_secret_change_me";
-
-export function isAdmin(req: Request, res: Response, next: NextFunction): void {
-  const token =
-    req.headers.authorization?.startsWith("Bearer ")
-      ? req.headers.authorization.slice(7)
-      : (req.cookies as Record<string, string>)?.auth_token;
-
-  if (!token) {
-    res.status(401).json({ message: "נדרשת אימות" });
+/** מנהל בלבד. התפקיד נבדק מול ה-DB (לא רק מול ה-JWT) */
+export async function isAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const auth = await authenticate(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ message: auth.message });
     return;
   }
-  try {
-    const payload = jwt.verify(token, JWT_SECRET) as { role: string };
-    if (payload.role !== "ADMIN") {
-      res.status(403).json({ message: "גישה נדחתה — נדרשת הרשאת מנהל" });
-      return;
-    }
-    next();
-  } catch {
-    res.status(401).json({ message: "טוקן לא תקין" });
+  if (auth.user.role !== "ADMIN") {
+    res.status(403).json({ message: "גישה נדחתה — נדרשת הרשאת מנהל" });
+    return;
   }
+  next();
 }

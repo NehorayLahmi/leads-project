@@ -4,11 +4,12 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import prisma from "../config/database";
 import { sendEmail } from "../services/emailService";
+import { getJwtSecret } from "../config/jwt";
+import { authenticate } from "../middleware/authenticate";
 import { asTrimmedString, isValidEmail, normalizeIsraeliPhone, isValidName, isValidPassword, isValidSlug, PHONE_ERROR } from "../utils/validate";
 
 const SLUG_ERROR = "עיר / מקצוע לא תקינים — אותיות באנגלית קטנות, ספרות ומקפים בלבד (2–50 תווים)";
 
-const JWT_SECRET = process.env.JWT_SECRET ?? "fallback_dev_secret_change_me";
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "7d";
 const BCRYPT_ROUNDS = 10;
 
@@ -129,7 +130,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
     const token = jwt.sign(
       { userId: user.id, email: user.email, role: user.role, proProfileId: user.proProfile?.id },
-      JWT_SECRET,
+      getJwtSecret(), // זורק אם JWT_SECRET חסר → 500, בלי טוקן
       { expiresIn: JWT_EXPIRES_IN } as jwt.SignOptions
     );
 
@@ -213,20 +214,17 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
 };
 
 // GET /api/auth/me
+// אימות דרך המנגנון המשותף: טוקן חסר/לא תקין, משתמש שנמחק או שתפקידו השתנה → 401;
+// כשל DB → 503 (תקלה זמנית, לא "לא מחובר"); JWT_SECRET חסר → 500.
 export const getMe = async (req: Request, res: Response): Promise<void> => {
-  const token =
-    req.headers.authorization?.startsWith("Bearer ")
-      ? req.headers.authorization.slice(7)
-      : (req.cookies as Record<string, string>)?.auth_token;
-
-  if (!token) {
-    res.status(401).json({ message: "נדרשת אימות" });
+  const auth = await authenticate(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ message: auth.message });
     return;
   }
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { userId: string; email: string; role: string; proProfileId?: string };
     const user = await prisma.user.findUnique({
-      where: { id: payload.userId },
+      where: { id: auth.user.userId },
       select: {
         id: true,
         email: true,
@@ -242,8 +240,9 @@ export const getMe = async (req: Request, res: Response): Promise<void> => {
       return;
     }
     res.json({ user });
-  } catch {
-    res.status(401).json({ message: "טוקן לא תקין" });
+  } catch (err) {
+    console.error(`[auth/me] user lookup failed: ${(err as { name?: string })?.name ?? "error"}`);
+    res.status(503).json({ message: "השירות אינו זמין כרגע — נסה שוב בעוד רגע" });
   }
 };
 

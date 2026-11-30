@@ -5,6 +5,7 @@ import router from "./routes";
 import cors from "cors";
 import { ensureAdminExists } from "./config/bootstrap";
 import { CorsError, errorHandler } from "./middleware/errorHandler";
+import { hasJwtSecret } from "./config/jwt";
 const app: Application = express();
 
 app.use(express.json());
@@ -36,6 +37,12 @@ app.use((_req: Request, res: Response) => {
 });
 
 app.use(errorHandler);
+
+// בלי JWT_SECRET אין אימות בטוח — השרת לא עולה (fail closed). הערך עצמו לא מודפס.
+if (!hasJwtSecret()) {
+  console.error("[config] JWT_SECRET is not configured — refusing to start");
+  process.exit(1);
+}
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, async () => {
