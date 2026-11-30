@@ -18,13 +18,34 @@ export function escapeHtml(value: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+/** Timeout לקריאה ל-Telegram — כדי שתקלה בטלגרם לא תעכב תשובה ללקוח */
+export const TELEGRAM_TIMEOUT_MS = 5_000;
+
+/**
+ * קריאה ל-Telegram Bot API. לעולם לא זורקת — כשל נרשם בלוג בלבד.
+ * הלוג לא כולל את הטוקן, את כתובת ה-API, את תוכן ההודעה או את ה-chat_id.
+ */
 async function callTelegram(method: string, payload: Record<string, unknown>): Promise<void> {
   if (!BOT_TOKEN) return;
-  await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  }).catch(err => console.error(`[telegram/${method}]`, err));
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      // Telegram מחזיר { ok: false, error_code, description } — description הוא סיבה כללית
+      // (למשל "Forbidden: bot was blocked by the user"), בלי מידע רגיש
+      const body = (await res.json().catch(() => null)) as { description?: unknown } | null;
+      const description = typeof body?.description === "string" ? body.description.slice(0, 200) : "";
+      console.error(`[telegram/${method}] failed: HTTP ${res.status}${description ? ` — ${description}` : ""}`);
+    }
+  } catch (err) {
+    const e = err as { name?: string };
+    const reason = e?.name === "TimeoutError" ? `timeout after ${TELEGRAM_TIMEOUT_MS}ms` : (e?.name ?? "network error");
+    console.error(`[telegram/${method}] failed: ${reason}`);
+  }
 }
 
 async function send(chatId: string, message: string, replyMarkup?: InlineKeyboard): Promise<void> {
@@ -99,22 +120,31 @@ export async function sendTelegram(chatId: string | null | undefined, message: s
   await send(target, message);
 }
 
+/**
+ * התראה לנציג ולמנהל על ליד / שיחה שכבר נשמרו.
+ * לעולם לא זורקת: כשל בהתראה (טלגרם או קריאת ההגדרות מה-DB) נרשם בלוג בלבד,
+ * כדי שהבקשה שכבר שמרה את הליד לא תוחזר ככישלון — ולא ייווצר ליד כפול בניסיון חוזר.
+ */
 export async function notifyProAndMaybeAdmin(
   proChatId: string | null | undefined,
   message: string,
   replyMarkup?: InlineKeyboard
 ): Promise<void> {
-  if (proChatId) {
-    await send(proChatId, message, replyMarkup);
-  }
+  try {
+    if (proChatId) {
+      await send(proChatId, message, replyMarkup);
+    }
 
-  if (!ADMIN_CHAT_ID) return;
-  const settings = await prisma.settings.upsert({
-    where:  { id: "singleton" },
-    update: {},
-    create: { id: "singleton", adminNotifyAll: true },
-  });
-  if (settings.adminNotifyAll) {
-    await send(ADMIN_CHAT_ID, message, replyMarkup);
+    if (!ADMIN_CHAT_ID) return;
+    const settings = await prisma.settings.upsert({
+      where:  { id: "singleton" },
+      update: {},
+      create: { id: "singleton", adminNotifyAll: true },
+    });
+    if (settings.adminNotifyAll) {
+      await send(ADMIN_CHAT_ID, message, replyMarkup);
+    }
+  } catch (err) {
+    console.error(`[notify] failed: ${(err as { name?: string })?.name ?? "error"}`);
   }
 }

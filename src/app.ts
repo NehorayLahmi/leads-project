@@ -1,9 +1,10 @@
-import express, { Application, Request, Response, NextFunction } from "express";
+import express, { Application, Request, Response } from "express";
 import cookieParser from "cookie-parser";
 import { config } from "./config/env";
 import router from "./routes";
 import cors from "cors";
 import { ensureAdminExists } from "./config/bootstrap";
+import { CorsError, errorHandler } from "./middleware/errorHandler";
 const app: Application = express();
 
 app.use(express.json());
@@ -19,7 +20,7 @@ app.use(cors({
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error("Not allowed by CORS"));
+      callback(new CorsError());
     }
   },
   credentials: true,
@@ -34,10 +35,7 @@ app.use((_req: Request, res: Response) => {
   res.status(404).json({ message: "Route not found" });
 });
 
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-  console.error(err.stack);
-  res.status(500).json({ message: "Internal server error" });
-});
+app.use(errorHandler);
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, async () => {
