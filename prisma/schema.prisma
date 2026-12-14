@@ -34,8 +34,9 @@ enum LeadStatus {
 model User {
   id               String      @id @default(uuid())
   email            String      @unique
-  passwordHash     String
-  role             UserRole    @default(PRO)
+  passwordHash     String?     // null = חשבון Google בלבד (ללא סיסמה)
+  googleId         String?     @unique
+  role            UserRole    @default(PRO)
   resetToken       String?
   resetTokenExpiry DateTime?
   createdAt        DateTime    @default(now())
@@ -50,8 +51,8 @@ model ProProfile {
   firstName    String
   lastName     String
   phone        String
-  city         String
-  profession   String
+  city         String?       // null = טרם הוגדר ע"י מנהל ("השלם פרטים")
+  profession   String?       // null = טרם הוגדר ע"י מנהל ("השלם פרטים")
   pricePerLead Int           @default(0)
   isActive        Boolean       @default(true)
   adminLocked     Boolean       @default(false)
