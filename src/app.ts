@@ -1,11 +1,12 @@
 import express, { Application, Request, Response } from "express";
 import cookieParser from "cookie-parser";
-import { config } from "./config/env";
+import "./config/env"; // טוען את .env (dotenv) — חייב לרוץ לפני שאר המודולים
 import router from "./routes";
 import cors from "cors";
 import { ensureAdminExists } from "./config/bootstrap";
 import { CorsError, errorHandler } from "./middleware/errorHandler";
 import { hasJwtSecret } from "./config/jwt";
+import prisma from "./config/database";
 const app: Application = express();
 
 app.use(express.json());
@@ -26,8 +27,24 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.get("/health", (_req: Request, res: Response) => {
-  res.json({ status: "ok", env: config.nodeEnv });
+// ─── Health check ─────────────────────────────────────────────────────────────
+// לשימוש cron חיצוני (פינג כל ~10 דקות) — שומר את השרת ער ומוודא שהמערכת באמת עובדת:
+// השרת עונה וגם מסד הנתונים זמין. תקין → 200 {status:"ok"}; תקלה → 503 {status:"error"}.
+// בלי פרטים פנימיים בתשובה (הנתיב ציבורי).
+const HEALTH_DB_TIMEOUT_MS = 5000;
+
+app.get("/health", async (_req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    await Promise.race([
+      prisma.$queryRaw`SELECT 1`,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("db timeout")), HEALTH_DB_TIMEOUT_MS)),
+    ]);
+    res.json({ status: "ok" });
+  } catch (err) {
+    console.error(`[health] database check failed: ${(err as Error)?.message ?? "error"}`);
+    res.status(503).json({ status: "error" });
+  }
 });
 
 app.use("/api", router);
