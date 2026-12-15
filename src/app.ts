@@ -37,7 +37,8 @@ app.get("/health", async (_req: Request, res: Response) => {
   res.set("Cache-Control", "no-store");
   try {
     await Promise.race([
-      prisma.$queryRaw`SELECT 1`,
+      // קריאה אמיתית מטבלה (שורה אחת, עמודה אחת) — פעילות במסד שמונעת ממנו להירדם
+      prisma.settings.findFirst({ select: { id: true } }),
       new Promise((_, reject) => setTimeout(() => reject(new Error("db timeout")), HEALTH_DB_TIMEOUT_MS)),
     ]);
     res.json({ status: "ok" });
